@@ -265,12 +265,23 @@ _bashrc_script() {
 
 # update bashrc
 ubrc() {
-  local remote local_path
+  local remote local_path arch=false
+  if [ -r /etc/os-release ]; then
+    case " $(. /etc/os-release; printf '%s %s' "$ID" "${ID_LIKE:-}") " in
+      *' arch '*|*' artix '*) arch=true ;;
+    esac
+  fi
   _bashrc_repo || return
 
   while read -r remote local_path; do
     mkdir -p "$(dirname "$HOME/$local_path")"
-    cp "$HOME/.cache/bashrc/$remote" "$HOME/$local_path" || return
+    if [[ "$local_path" == .nanorc && "$arch" == false ]]; then
+      local nanorc
+      nanorc=$(grep -v '^[[:space:]]*include[[:space:]]' "$HOME/.cache/bashrc/$remote" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba;}')
+      printf '%s\n' "$nanorc" > "$HOME/$local_path" || return
+    else
+      cp "$HOME/.cache/bashrc/$remote" "$HOME/$local_path" || return
+    fi
   done < <(_bashrc_files)
 
   success 'Public bashrc files updated'
