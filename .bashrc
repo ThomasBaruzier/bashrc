@@ -1245,321 +1245,193 @@ alias venv='source .venv/bin/activate'
 # file prompt
 alias f2p='file2prompt'
 file2prompt() {
-  local files=() prompt="" result="" copy_cmd="" hash_secrets=1 find_args=()
-  local path dp ext content block arg
-
-  for arg in "$@"; do
-    if [ "$arg" = "--no-hash" ] || [ "$arg" = "-nh" ]; then
-      hash_secrets=0
-    else
-      find_args+=("$arg")
-    fi
+  local args=() files=() copy=() hash=1 prompt='' path name ext text fence block
+  for path; do
+    case $path in
+      -nh|--no-hash) hash=0 ;;
+      *) args+=("$path") ;;
+    esac
   done
 
-  readarray -t files < <(
-    find "${find_args[@]}" \
-      -type d \( \
-        -name '.git' -o \
-        -name 'node_modules' -o \
-        -name 'venv' -o \
-        -name '__pycache__' -o \
-        -name 'dist' -o \
-        -name '.next' \
-      \) -prune -o \
-      -type f \( \
-        -name 'package-lock.json' -o \
-        -name 'pnpm-lock.yaml' -o \
-        -name 'Cargo.lock' -o \
-        -name 'bun.lock' -o \
-        -name 'go.sum' -o \
-        -name 'uv.lock' -o \
-        -name 'LICENSE' -o \
-        -name '*.min.js' -o \
-        -name '*.min.css' \
-      \) -prune -o \
-      -type f -print
+  mapfile -t files < <(
+    find "${args[@]}" \
+      -type d \( -name .git -o -name node_modules -o -name venv -o \
+        -name __pycache__ -o -name dist -o -name .next \) -prune -o \
+      -type f ! \( -name package-lock.json -o -name pnpm-lock.yaml -o \
+        -name Cargo.lock -o -name bun.lock -o -name go.sum -o -name uv.lock -o \
+        -name LICENSE -o -name '*.min.js' -o -name '*.min.css' \) -print0 |
+      xargs -0r file --mime-type -- 2>/dev/null |
+      awk '/: +(text\/|application\/(javascript|json|x-ndjson|x-wine-extension-ini|x-yaml|xml|toml))/ {
+        sub(/: [^:]*$/, "")
+        if (!seen[$0]++) print
+      }'
   )
-  [ ${#files[@]} -eq 0 ] && return 1
-
-  readarray -t files < <(
-    printf "%s\0" "${files[@]}" |
-      xargs -0 file --mime-type 2>/dev/null |
-      grep -E 'text/|application/(javascript|json|x-ndjson|x-wine-extension-ini|x-yaml|xml|toml)' |
-      sed 's/: [^:]*$//' |
-      awk '!seen[$0]++'
-  )
-  [ ${#files[@]} -eq 0 ] && return 1
-
-  echo "Files included:" >&2
-  wc -lc "${files[@]}" | sort -n >&2
+  ((${#files[@]})) || return 1
+  echo 'Files included:' >&2
+  wc -lc -- "${files[@]}" | sort -n >&2
 
   for path in "${files[@]}"; do
-    dp="${path#./}"
-    ext="${dp##*.}"
-    [ "$ext" = "$dp" ] && ext=""
-    content=$(cat "$path" 2>/dev/null)
-    printf -v block '\n`%s`:\n```%s\n%s\n```\n' "$dp" "$ext" "$content"
-    prompt+="$block"
+    name=${path#./}
+    ext=${name##*.}
+    [[ $ext == "$name" ]] && ext=''
+    text=$(<"$path")
+    fence='```'
+    while [[ $text =~ (^|$'\n')[[:blank:]]*($fence\`*)[[:blank:]]*($|$'\n') ]]; do
+      fence=${BASH_REMATCH[2]}'`'
+    done
+    printf -v block '\n`%s`:\n%s%s\n%s\n%s\n' "$name" "$fence" "$ext" "$text" "$fence"
+    prompt+=$block
   done
 
-  if [ "$hash_secrets" -eq 1 ]; then
-    result=$(
-      printf "%s" "$prompt" | awk -v salt="$(od -vAn -N8 -tx1 </dev/urandom 2>/dev/null | tr -d ' \n')" '
-        BEGIN {
-          L2 = log(2)
-          for (i = 0; i < 256; i++) {
-            _ord[sprintf("%c", i)] = i
-          }
-        }
-        function djb2(s, seed,    h, j) {
+  if ((hash)); then
+    prompt=$(printf '%s' "$prompt" | awk -v salt="$(od -An -N8 -tx1 /dev/urandom | tr -d ' ')" '
+      BEGIN { for (i = 0; i < 256; i++) ord[sprintf("%c", i)] = i }
+
+      function hash(w,    s,out,seed,h,j) {
+        s = salt w
+        out = "hash:"
+        for (seed = 0; length(out) < length(w); seed++) {
           h = 5381 + seed
-          for (j = 1; j <= length(s); j++) {
-            h = (h * 33 + _ord[substr(s, j, 1)]) % 2147483647
-          }
-          return h
+          for (j = 1; j <= length(s); j++)
+            h = (h * 33 + ord[substr(s, j, 1)]) % 2147483647
+          out = out sprintf("%08x", h)
         }
-        function make_hash(s,    hex, sd) {
-          hex = "hash:"
-          for (sd = 0; length(hex) < length(s); sd++) {
-            hex = hex sprintf("%08x", djb2(salt s, sd))
-          }
-          return substr(hex, 1, length(s))
+        return substr(out, 1, length(w))
+      }
+
+      # Short tokens: count transitions between character classes.
+      function mixed(w,n,    j,c,k,prev,count,classes,changes) {
+        for (j = 1; j <= n; j++) {
+          c = substr(w, j, 1)
+          k = c ~ /[a-z]/ ? 1 : c ~ /[A-Z]/ ? 2 : c ~ /[0-9]/ ? 3 : 4
+          if (++count[k] == 2) classes++
+          if (j > 1 && k != prev) changes++
+          prev = k
         }
-        function safe(w,    lw) {
-          lw = tolower(w)
-          if (w ~ /^[a-z]+$/ || w ~ /^[A-Z]+$/)                          return 1
-          if (w ~ /^[a-zA-Z]+$/ && w !~ /[A-Z][A-Z][A-Z]/)               return 1
-          if (w ~ /^[a-zA-Z_]+$/ && w ~ /_/)                             return 1
-          if (w ~ /^\//)                                                 return 1
-          if (lw ~ /\.(com|org|net|io|dev|[jt]s|py|go|rs|sh|md)$/)       return 1
-          if (lw ~ /\.(txt|json|ya?ml|toml|conf|cfg|ini|xml|html|css)$/) return 1
-          return 0
+        return classes >= 2 && changes / (n - 1) >= (classes >= 3 ? 0.45 : 0.70)
+      }
+
+      # Long tokens: normalize entropy by the likely alphabet size.
+      function randomish(w,n,    size,j,count,c,p,e) {
+        if (w ~ /^[A-Fa-f0-9-]+$/) size = 16
+        else if (w ~ /[^a-zA-Z0-9]/) size = 64
+        else if (w !~ /[a-z]/ || w !~ /[A-Z]/) size = 36
+        else size = w ~ /[0-9]/ ? 62 : 52
+        for (j = 1; j <= n; j++) count[substr(w, j, 1)]++
+        for (c in count) {
+          p = count[c] / n
+          e -= p * log(p)
         }
-        function pool(w, len,    j, ch, lo, up, dg, sp) {
-          for (j = 1; j <= len; j++) {
-            ch = substr(w, j, 1)
-            if      (ch ~ /[a-z]/) lo = 1
-            else if (ch ~ /[A-Z]/) up = 1
-            else if (ch ~ /[0-9]/) dg = 1
-            else                   sp = 1
-          }
-          if (w ~ /^[A-Fa-f0-9-]+$/)  return 16
-          if (!up && !sp && lo && dg) return 36
-          if (!lo && !sp && up && dg) return 36
-          if (lo && up && dg && !sp)  return 62
-          if (sp)                     return 64
-          if (lo && up)               return 52
-          return 64
+        return e / log(size) >= (size == 16 ? 0.85 : size == 36 ? 0.70 : 0.75)
+      }
+
+      function check(w,    n) {
+        if (length(w) < 8 || seen[w]++) return
+        sub(/^[^a-zA-Z0-9]+/, "", w)
+        sub(/[^a-zA-Z0-9+\/=_-]+$/, "", w)
+        n = length(w)
+        if (n < 8 || w ~ /^[A-Z]+$/ || w ~ /^[a-zA-Z_]*_[a-zA-Z_]*$/) return
+        if (w ~ /^[a-zA-Z]+$/ && w !~ /[A-Z][A-Z][A-Z]/) return
+        if (n < 16 ? mixed(w,n) : randomish(w,n)) {
+          repl[w] = hash(w)
+          total++
         }
-        function entropy(w, len,    j, ct, x, e, p) {
-          split("", ct)
-          for (j = 1; j <= len; j++) {
-            ct[substr(w, j, 1)]++
-          }
-          e = 0
-          for (x in ct) {
-            p = ct[x] / len
-            e -= p * log(p) / L2
-          }
-          return e
+      }
+
+      {
+        lines[NR] = $0
+        n = split($0, tokens, /[[:space:]"\047`.:;,@(){}\[\]<>|!#$%^&*~\\]+/)
+        for (i = 1; i <= n; i++) {
+          w = tokens[i]
+          if (w ~ /^[A-Za-z_][A-Za-z0-9_]*=./) sub(/^[^=]*=/, "", w)
+          check(w)
         }
-        function transitions(w, len,    j, ch, cl, pv, tr, has, cnt, nc, x) {
-          split("", has); split("", cnt); tr = 0; pv = 0
-          for (j = 1; j <= len; j++) {
-            ch = substr(w, j, 1)
-            cl = (ch ~ /[a-z]/) ? 1 : (ch ~ /[A-Z]/) ? 2 : (ch ~ /[0-9]/) ? 3 : 4
-            has[cl] = 1; cnt[cl]++
-            if (j > 1 && cl != pv) tr++
-            pv = cl
-          }
-          nc = 0
-          for (x in has) {
-            if (cnt[x] >= 2) nc++
-          }
-          if (nc >= 3 && tr / (len - 1) >= 0.45) return 1
-          if (nc >= 2 && tr / (len - 1) >= 0.70) return 1
-          return 0
-        }
-        function check(w,    len, p, thr) {
-          len = length(w)
-          if (len < 8 || w in seen) return
-          seen[w] = 1
-          gsub(/^[^a-zA-Z0-9]+/, "", w)
-          gsub(/[^a-zA-Z0-9+\/=_-]+$/, "", w)
-          len = length(w)
-          if (len < 8 || safe(w)) return
-          if (len >= 16) {
-            p = pool(w, len)
-            thr = (p <= 16) ? 0.85 : (p <= 36) ? 0.70 : 0.75
-            if (entropy(w, len) / (log(p) / L2) >= thr) {
-              repl[w] = make_hash(w)
-              nsec++
+      }
+      END {
+        if (total) printf "Hashed %d secrets\n", total > "/dev/stderr"
+        for (i = 1; i <= NR; i++) {
+          line = lines[i]
+          for (s in repl) {
+            pos = 1
+            while (offset = index(substr(line, pos), s)) {
+              pos += offset - 1
+              line = substr(line, 1, pos - 1) repl[s] substr(line, pos + length(s))
+              pos += length(s)
             }
-          } else if (transitions(w, len)) {
-            repl[w] = make_hash(w)
-            nsec++
           }
+          print line
         }
-        {
-          lines[NR] = $0
-          n = split($0, tok, /[[:space:]"'"'"'"`.:;,@(){}\[\]<>|!#$%^&*~\\]+/)
-          for (i = 1; i <= n; i++) {
-            if (length(tok[i]) < 8) continue
-            eq = index(tok[i], "=")
-            if (eq > 1 && eq < length(tok[i])) {
-              lhs = substr(tok[i], 1, eq - 1)
-              if (lhs ~ /^[A-Za-z_][A-Za-z0-9_]*$/) {
-                check(substr(tok[i], eq + 1))
-                continue
-              }
-            }
-            check(tok[i])
-          }
-        }
-        END {
-          if (nsec) printf "Hashed %d secrets\n", nsec > "/dev/stderr"
-          for (i = 1; i <= NR; i++) {
-            line = lines[i]
-            for (s in repl) {
-              p = 1
-              while ((idx = index(substr(line, p), s)) > 0) {
-                p = p + idx - 1
-                line = substr(line, 1, p - 1) repl[s] substr(line, p + length(s))
-                p += length(repl[s])
-              }
-            }
-            print line
-          }
-        }
-      '
-    )
-  else
-    result="$prompt"
+      }') || return 1
   fi
 
-  if [ -t 1 ]; then
-    if [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy &>/dev/null; then
-      copy_cmd="wl-copy"
-    elif [ -n "${DISPLAY:-}" ] && command -v xclip &>/dev/null; then
-      copy_cmd="xclip -selection clipboard"
-    elif [ -n "${DISPLAY:-}" ] && command -v xsel &>/dev/null; then
-      copy_cmd="xsel --clipboard --input"
+  if [[ -t 1 ]]; then
+    if [[ -n ${WAYLAND_DISPLAY:-} ]] && command -v wl-copy &>/dev/null; then
+      copy=(wl-copy)
+    elif [[ -n ${DISPLAY:-} ]] && command -v xclip &>/dev/null; then
+      copy=(xclip -selection clipboard)
+    elif [[ -n ${DISPLAY:-} ]] && command -v xsel &>/dev/null; then
+      copy=(xsel --clipboard --input)
     elif command -v pbcopy &>/dev/null; then
-      copy_cmd="pbcopy"
+      copy=(pbcopy)
     fi
   fi
-
-  if [ -n "$copy_cmd" ]; then
-    printf "%s" "$result" | $copy_cmd
-    echo "Copied $(wc -l <<< "$result") lines (via $copy_cmd)"
+  if ((${#copy[@]})); then
+    printf '%s' "$prompt" | "${copy[@]}" || return 1
+    echo "Copied $(wc -l <<< "$prompt") lines (via ${copy[*]})"
   else
-    printf "%s\n" "$result"
+    printf '%s\n' "$prompt"
   fi
 }
 
 # prompt extraction
 alias p2f='prompt2file'
 prompt2file() {
-  unset code filename filenames overwrite is_markdown
-  local input_file="$1"
-  local temp_file=""
+  local src=${1:-} lines=() files=() i name fence code answer all=0
+  local header='^[[:blank:]#*]*`([^`]+)`[[:blank:]*:]*$'
+  local opener='^[[:blank:]]*(`{3,})[^`]*$'
 
-  if [ -z "$input_file" ]; then
-    temp_file=$(mktemp)
-    ${EDITOR:-nano} "$temp_file"
-    input_file="$temp_file"
+  if [[ -z $src ]]; then
+    src=$(mktemp) || return 1
+    ${EDITOR:-nano} "$src"
   fi
+  [[ -f $src ]] || return 1
+  mapfile -t lines < "$src"
+  [[ -n ${1:-} ]] || rm -f -- "$src"
 
-  if [ ! -f "$input_file" ]; then
-    return 1
-  fi
+  for ((i=0; i < ${#lines[@]}; i++)); do
+    [[ ${lines[i]} =~ $header ]] || continue
+    name=${BASH_REMATCH[1]}
+    [[ $name == *[a-zA-Z0-9]* && ${lines[i+1]:-} =~ $opener ]] || continue
+    fence=${BASH_REMATCH[1]}
+    code=''
+    for ((i+=2; i < ${#lines[@]}; i++)); do
+      [[ ${lines[i]} =~ ^[[:blank:]]*$fence[[:blank:]]*$ ]] && break
+      code+=${lines[i]}$'\n'
+    done
 
-  mapfile -t lines < "$input_file"
-  count="${#lines[@]}"
-
-  _p2f_write() {
-    [ -z "$filename" ] && return 0
-
-    local final_code="$code"
-    if [[ "${is_markdown:-}" == true ]]; then
-      final_code="${code%\`\`\`*}"
+    printf '> %s' "$name"
+    if [[ ! -f $name ]]; then
+      echo ' - ok'
+    elif ((all)); then
+      echo ' - ow'
+    else
+      read -p $' - ow? \e[s' -N1 answer
+      case $answer in
+        a) all=1 ;;
+        y) ;;
+        *) printf '\e[un\n'; continue ;;
+      esac
+      echo
     fi
-
-    echo -n "> $filename"
-    local do_write=true
-    if [ -f "$filename" ]; then
-      if [ "$overwrite" != 'all' ]; then
-        read -p $' - ow? \e[s' -N1 answer
-        if [ "$answer" == a ]; then
-          overwrite='all'
-          echo
-        elif [ "$answer" != y ]; then
-          echo -n $'\e[un\n'
-          do_write=false
-        else echo; fi
-      else
-        echo ' - ow'
-      fi
-    else echo " - ok"; fi
-
-    if ! "$do_write"; then
-      return 1
+    if [[ $name == */* && $name != /* ]]; then
+      mkdir -p -- "${name%/*}" || continue
     fi
-
-    filenames+=("$filename")
-    if [ -n "${filename//[^\/]}" ] && [ "${filename:0:1}" != '/' ]; then
-      mkdir -p "${filename%/*}"
-    fi
-    printf '%s' "$final_code" > "$filename"
-    return 0
-  }
-
-  for ((i=0; i < count; i++)); do
-    line="${lines[i]}"
-    next_line="${lines[i+1]:-}"
-
-    if [[
-      "$line" =~ ^[\t#\*\ ]*\`([^\`]+)\`[\t\*\ :]*$ &&
-      -n "${line//[^a-zA-Z0-9]}"
-    ]]; then
-      local potential_filename="${BASH_REMATCH[1]}"
-      if [[ "$next_line" =~ ^[\t\ ]*'```'([a-zA-Z]*)[\t\ ]*$ ]]; then
-        _p2f_write
-
-        filename="$potential_filename"
-        local lang="${BASH_REMATCH[1]:-}"
-        unset code
-
-        if [[
-          "$filename" == *.md || "$filename" == "README" ||
-          "$lang" == "md" || "$lang" == "markdown"
-        ]]; then is_markdown=true; else is_markdown=false; fi
-
-        i=$((i + 1))
-        continue
-      fi
-    fi
-
-    if [ -n "$filename" ]; then
-      if [[
-        "${is_markdown:-false}" == false &&
-        "$line" =~ ^[\t\ ]*'```'[\t\ ]*$
-      ]]; then
-        _p2f_write
-        unset filename code is_markdown
-      else
-        code+="$line"$'\n'
-      fi
-    fi
+    printf '%s' "$code" > "$name" && files+=("$name")
   done
 
-  _p2f_write
-
-  [ -n "$temp_file" ] && rm -f "$temp_file"
-
-  [ -z "$filenames" ] && echo 'No files found' && return 1
-  while [ -n "$2" ]; do
-    eval "$2" "${filenames[@]}"
+  ((${#files[@]})) || { echo 'No files found'; return 1; }
+  while [[ -n ${2:-} ]]; do
+    eval "$2" '"${files[@]}"'
     shift
   done
   return 0
