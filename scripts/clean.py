@@ -1392,7 +1392,7 @@ def resolve_paths():
     for root in cache_roots
     for name in ("docker", "buildx", "buildkit", "containers")
   ] + [
-    docker_config, home + "/.docker", home + "/.cache/bashrc", data + "/nano",
+    docker_config, home + "/.docker", home + "/.local/share/bashrc", data + "/nano",
     home + "/.Xauthority", home + "/.ICEauthority", home + "/.pulse-cookie"
   ] + private_preserve
   if gobin:

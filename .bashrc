@@ -237,16 +237,16 @@ _bashrc_files() {
   printf '%s\n' '.bashrc .bashrc' 'scripts/clean.py .config/bashrc/clean.py'
   while IFS= read -r path; do
     printf '%s %s\n' "$path" "${path#configs/}"
-  done < <([ ! -d "$HOME/.cache/bashrc/.git" ] || git -C "$HOME/.cache/bashrc" ls-files configs/)
+  done < <([ ! -d "$HOME/.local/share/bashrc/.git" ] || git -C "$HOME/.local/share/bashrc" ls-files configs/)
 }
 
 # public checkout
 _bashrc_repo() {
-  mkdir -p ~/.cache
-  if [ -d ~/.cache/bashrc/.git ]; then
-    git -C ~/.cache/bashrc pull --ff-only
+  mkdir -p ~/.local/share
+  if [ -d ~/.local/share/bashrc/.git ]; then
+    git -C ~/.local/share/bashrc pull --ff-only
   else
-    git clone https://github.com/ThomasBaruzier/bashrc.git ~/.cache/bashrc
+    git clone https://github.com/ThomasBaruzier/bashrc.git ~/.local/share/bashrc
   fi
 }
 
@@ -277,10 +277,10 @@ ubrc() {
     mkdir -p "$(dirname "$HOME/$local_path")"
     if [[ "$local_path" == .nanorc && "$arch" == false ]]; then
       local nanorc
-      nanorc=$(grep -v '^[[:space:]]*include[[:space:]]' "$HOME/.cache/bashrc/$remote" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba;}')
+      nanorc=$(grep -v '^[[:space:]]*include[[:space:]]' "$HOME/.local/share/bashrc/$remote" | sed -e :a -e '/^[[:space:]]*$/{$d;N;ba;}')
       printf '%s\n' "$nanorc" > "$HOME/$local_path" || return
     else
-      cp "$HOME/.cache/bashrc/$remote" "$HOME/$local_path" || return
+      cp "$HOME/.local/share/bashrc/$remote" "$HOME/$local_path" || return
     fi
   done < <(_bashrc_files)
 
@@ -297,12 +297,12 @@ pbrc() {
 
   _bashrc_repo || return
   while read -r remote local_path; do
-    mkdir -p "$(dirname "$HOME/.cache/bashrc/$remote")"
-    cp "$HOME/$local_path" "$HOME/.cache/bashrc/$remote" || return
-    git -C ~/.cache/bashrc add -- "$remote" || return
+    mkdir -p "$(dirname "$HOME/.local/share/bashrc/$remote")"
+    cp "$HOME/$local_path" "$HOME/.local/share/bashrc/$remote" || return
+    git -C ~/.local/share/bashrc add -- "$remote" || return
   done < <(_bashrc_files)
-  git -C ~/.cache/bashrc commit -m "$commit_name" || return
-  git -C ~/.cache/bashrc push 'git@github.com:ThomasBaruzier/bashrc.git' HEAD:main
+  git -C ~/.local/share/bashrc commit -m "$commit_name" || return
+  git -C ~/.local/share/bashrc push 'git@github.com:ThomasBaruzier/bashrc.git' HEAD:main
 
   if [ "$?" = 0 ]; then
     success 'The bashrc has been pushed!'

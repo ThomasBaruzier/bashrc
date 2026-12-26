@@ -204,7 +204,7 @@ The `adbcheck <folder>` command compares MD5 hashes of existing local files agai
 
 These functions synchronize public files with `ThomasBaruzier/bashrc` over HTTPS and private configuration with `ThomasBaruzier/bashrc-private` over SSH. Public publishing uses SSH. Checkouts update with `git pull --ff-only`; local changes are not reset or cleaned.
 
-The public checkout stays in `~/.cache/bashrc`. Tracked files under `configs/` map directly into the home directory, including hidden paths: `configs/.screenrc` becomes `~/.screenrc`. Currently this includes nano, Screen, tmux and hushlogin settings. These files are overwritten on update; removing one from the repository does not delete its installed home copy. Host-specific login/desktop configuration and credentials do not belong in this shared tree.
+The public checkout stays in `~/.local/share/bashrc`. Tracked files under `configs/` map directly into the home directory, including hidden paths: `configs/.screenrc` becomes `~/.screenrc`. Currently this includes nano, Screen, tmux and hushlogin settings. These files are overwritten on update; removing one from the repository does not delete its installed home copy. Host-specific login/desktop configuration and credentials do not belong in this shared tree.
 
 | Command | Description |
 | --- | --- |
